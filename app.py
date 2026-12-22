@@ -22,8 +22,6 @@ MODELLER = [
     "iPhone 17", "iPhone 17 Pro", "iPhone 17 Pro Max"
 ]
 
-SEHIRLER = ["Ankara", "İstanbul"]
-
 
 def temizle(metin):
     metin = html.unescape(str(metin or ""))
@@ -38,3 +36,6 @@ def normalize(metin):
     metin = re.sub(r"[^a-z0-9]+", " ", metin)
     return re.sub(r"\s+", " ", metin).strip()
 
+
+def model_eslesiyor(metin, model):
+    """

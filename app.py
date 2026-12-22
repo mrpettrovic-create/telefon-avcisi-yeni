@@ -38,4 +38,4 @@ def normalize(metin):
 
 
 def model_eslesiyor(metin, model):
-    """
+    

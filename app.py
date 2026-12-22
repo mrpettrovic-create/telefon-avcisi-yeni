@@ -30,39 +30,40 @@ def temizle(metin):
     return metin.strip()
 
 
-def fiyat_bul(metin):
-    metin = temizle(metin)
-
-    eslesmeler = re.findall(
-        r"(\d{1,3}(?:[.,]\d{3})+|\d+)\s*(?:TL|₺)",
-        metin,
-        flags=re.IGNORECASE
-    )
-
-    if not eslesmeler:
-        return None
-
-    fiyatlar = []
-
-    for deger in eslesmeler:
-        sayi = re.sub(r"[.,]", "", deger)
-        try:
-            fiyatlar.append(int(sayi))
-        except ValueError:
-            pass
-
-    return fiyatlar[0] if fiyatlar else None
-
-
 def model_eslesiyor(metin, model):
     metin = temizle(metin).lower()
     model = model.lower()
-    return model in metin
+
+    # Örneğin 15 Pro aramasında 15 Pro Max ilanını kabul etme.
+    desen = r"(?<!\w)" + re.escape(model) + r"(?!\s*max\b)(?!\w)"
+    return re.search(desen, metin) is not None
+
+
+def sehir_eslesiyor(metin, sehir):
+    metin = temizle(metin).lower()
+
+    if sehir == "İstanbul":
+        return "istanbul" in metin or "ıstanbul" in metin
+
+    return "ankara" in metin
 
 
 def uygun_sayfa(link, baslik):
     link = link.lower()
     baslik = baslik.lower()
+
+    try:
+        alan_adi = urlparse(link).netloc.lower()
+    except Exception:
+        return False
+
+    if not (
+        alan_adi == "sahibinden.com"
+        or alan_adi.endswith(".sahibinden.com")
+        or alan_adi == "letgo.com"
+        or alan_adi.endswith(".letgo.com")
+    ):
+        return False
 
     engelli_yollar = [
         "/kategori/",
@@ -71,7 +72,7 @@ def uygun_sayfa(link, baslik):
         "/magaza/",
         "/store/",
         "/marka/",
-        "/kategori"
+        "/category/"
     ]
 
     if any(yol in link for yol in engelli_yollar):
@@ -83,13 +84,36 @@ def uygun_sayfa(link, baslik):
         "tüm ilanlar",
         "tum ilanlar",
         "arama sonuçları",
-        "arama sonuclari"
+        "arama sonuclari",
+        "cep telefonu fiyatları"
     ]
 
     if any(ifade in baslik for ifade in engelli_basliklar):
         return False
 
     return True
+
+
+def fiyat_bul(metin):
+    metin = temizle(metin)
+
+    eslesmeler = re.findall(
+        r"(?<!\d)(\d{1,3}(?:[.,]\d{3})+|\d{4,6})\s*(?:TL|₺)",
+        metin,
+        flags=re.IGNORECASE
+    )
+
+    fiyatlar = []
+
+    for deger in eslesmeler:
+        try:
+            fiyat = int(re.sub(r"[.,]", "", deger))
+            if 1000 <= fiyat <= 1000000:
+                fiyatlar.append(fiyat)
+        except ValueError:
+            pass
+
+    return fiyatlar[0] if fiyatlar else None
 
 
 col1, col2 = st.columns(2)
@@ -170,7 +194,7 @@ if ara:
             api_key = ""
 
         if not api_key:
-            st.error("Brave API anahtarı bulunamadı.")
+            st.error("Brave API anahtarı bulunamadı. Streamlit Secrets ayarını kontrol et.")
 
         else:
             sehirler = (
@@ -191,10 +215,14 @@ if ara:
             gorulen_linkler = set()
             fiyat_yok = 0
             fiyat_disinda = 0
+            sehir_eslesmedi = 0
+            model_eslesmedi = 0
 
-            ilerleme = st.progress(0)
             toplam_arama = len(kaynaklar) * len(sehirler) * len(modeller)
             tamamlanan = 0
+
+            ilerleme = st.progress(0)
+            durum = st.empty()
 
             for kaynak in kaynaklar:
 
@@ -210,7 +238,7 @@ if ara:
 
                         sorgu = (
                             f'site:{domain} "{model}" '
-                            f'"{sehir_adi}" satılık'
+                            f'"{sehir_adi}" satılık iPhone'
                         )
 
                         parametreler = {
@@ -252,17 +280,17 @@ if ara:
                                 if not link or link in gorulen_linkler:
                                     continue
 
-                                alan_adi = urlparse(link).netloc.lower()
-
-                                if domain not in alan_adi:
-                                    continue
-
                                 if not uygun_sayfa(link, baslik):
                                     continue
 
                                 icerik = baslik + " " + aciklama
 
                                 if not model_eslesiyor(icerik, model):
+                                    model_eslesmedi += 1
+                                    continue
+
+                                if not sehir_eslesiyor(icerik, sehir_adi):
+                                    sehir_eslesmedi += 1
                                     continue
 
                                 fiyat = fiyat_bul(icerik)
@@ -289,8 +317,7 @@ if ara:
 
                         except requests.exceptions.HTTPError:
                             st.error(
-                                f"{kaynak} API hatası: "
-                                f"{cevap.status_code}"
+                                f"{kaynak} API hatası: {cevap.status_code}"
                             )
 
                         except requests.exceptions.RequestException:
@@ -299,22 +326,34 @@ if ara:
                             )
 
                         tamamlanan += 1
+                        durum.write(
+                            f"Aramalar yapılıyor: {tamamlanan}/{toplam_arama}"
+                        )
                         ilerleme.progress(tamamlanan / toplam_arama)
 
             ilerleme.empty()
+            durum.empty()
 
             st.divider()
             st.subheader(f"📱 Bulunan ilanlar: {len(sonuclar)}")
 
             st.caption(
-                f"Fiyatı belirlenen aralık dışında olan {fiyat_disinda} "
-                f"sonuç ve fiyatı doğrulanamayan {fiyat_yok} sonuç gösterilmedi."
+                f"Model eşleşmeyen: {model_eslesmedi} · "
+                f"Şehir eşleşmeyen: {sehir_eslesmedi} · "
+                f"Fiyatı bulunamayan: {fiyat_yok} · "
+                f"Fiyat aralığı dışındaki: {fiyat_disinda}"
             )
 
-            if tarih != "Tüm ilanlar":
+            if tarih in ["Son 3 gün", "Son 7 gün"]:
                 st.warning(
+                    "Brave bu iki seçenek için aynı haftalık zaman filtresini "
+                    "kullanır. Son 3 gün kesin olarak doğrulanamaz."
+                )
+
+            if tarih != "Tüm ilanlar":
+                st.info(
                     "Tarih filtresi arama motorunun sayfa güncelliğine "
-                    "göre çalışır. Bu tarih, ilanın kesin yayın tarihi değildir."
+                    "göre çalışır; kesin ilan yayın tarihi değildir."
                 )
 
             if sonuclar:
@@ -324,11 +363,7 @@ if ara:
 
                     with st.container(border=True):
                         st.markdown(f"### {ilan['başlık']}")
-
-                        st.subheader(
-                            f"{ilan['fiyat']:,} TL"
-                        )
-
+                        st.subheader(f"{ilan['fiyat']:,} TL")
                         st.write(ilan["açıklama"])
 
                         st.caption(
@@ -344,12 +379,13 @@ if ara:
 
             else:
                 st.warning(
-                    "Bu kriterlerde uygun sonuç bulunamadı. "
+                    "Bu kriterlerde doğrulanabilen sonuç bulunamadı. "
                     "Farklı model veya fiyat aralığı deneyebilirsin."
                 )
 
+
 st.divider()
 st.caption(
-    "Telefon Avcısı | Sonuçları ilan sayfasından kontrol et. "
+    "Telefon Avcısı | İlanların güncelliğini kaynak sayfasından kontrol et. "
     "Satın alma kararı tamamen sende."
 )
